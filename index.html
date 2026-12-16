@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#0b0f14">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon-192.png">
+<link rel="apple-touch-icon" href="icon-192.png">
+<title>Free Roam Maps</title>
+<meta name="description" content="A real-world navigation map styled like an open-world video game: radar minimap, player arrow, waypoint, glowing GPS route and game-style icons for real places.">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" crossorigin="">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Inter:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--hud:#0b0f14e6;--ink:#f4f6f8;--dim:#9aa6b2;--route:#ff2bd6;--wp:#ff2bd6;--ok:#58e07a;--blue:#3aa8ff;--line:#ffffff22}
+*{box-sizing:border-box;min-width:0}
+html,body{margin:0;height:100%;height:100dvh;background:#0b0f14;color:var(--ink);font:15px/1.4 Inter,system-ui,sans-serif;overflow:hidden;-webkit-tap-highlight-color:transparent}
+#map{position:absolute;inset:0;background:#0d141b}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer}
+.hud{background:var(--hud);border:1px solid var(--line);border-radius:12px;backdrop-filter:blur(8px);-webkit-backdrop-filter:blur(8px);box-shadow:0 6px 24px #0008}
+.title{font-family:Oswald,Impact,sans-serif;letter-spacing:.02em}
+
+/* search */
+#top{position:absolute;z-index:1000;top:calc(10px + env(safe-area-inset-top));left:10px;right:10px;max-width:460px;display:flex;flex-direction:column;gap:6px}
+#sbar{display:flex;align-items:center;gap:8px;padding:6px 6px 6px 12px}
+#sbar svg{flex:none}
+#q{flex:1;background:none;border:0;outline:0;font-size:16px;padding:8px 0}
+#q::placeholder{color:var(--dim)}
+.ib{width:40px;height:40px;border-radius:10px;border:0;background:#ffffff14;display:grid;place-items:center;flex:none}
+.ib:hover,.ib:focus-visible{background:#ffffff2a;outline:none}
+#results{display:none;max-height:45vh;overflow:auto;padding:4px}
+#results.on{display:block}
+.res{display:block;width:100%;text-align:left;border:0;background:none;padding:10px 12px;border-radius:8px}
+.res:hover,.res:focus-visible{background:#ffffff14;outline:none}
+.res b{display:block;font-weight:600}
+.res span{color:var(--dim);font-size:13px}
+
+/* nav banner */
+#nav{position:absolute;z-index:999;top:calc(70px + env(safe-area-inset-top));left:10px;right:10px;max-width:460px;display:none;align-items:center;gap:12px;padding:10px 14px;border-left:5px solid var(--route)}
+#nav.on{display:flex}
+#navArrow{width:44px;height:44px;flex:none;display:grid;place-items:center;transition:transform .3s}
+#navTxt{flex:1}
+#navTxt .title{font-size:22px;line-height:1.1}
+#navTxt div:last-child{color:var(--dim);font-size:13px}
+#navEta{text-align:right;font-family:Oswald,sans-serif;font-size:18px;line-height:1.1}
+#navEta small{display:block;color:var(--dim);font-family:Inter,sans-serif;font-size:12px}
+
+/* side buttons */
+#side{position:absolute;z-index:1000;right:10px;top:calc(150px + env(safe-area-inset-top));display:flex;flex-direction:column;gap:8px}
+#side .ib{width:46px;height:46px;background:var(--hud);border:1px solid var(--line);box-shadow:0 4px 16px #0007}
+#side .ib.on{background:var(--route);border-color:var(--route)}
+
+/* radar */
+#radarWrap{position:absolute;z-index:1000;left:14px;bottom:calc(16px + env(safe-area-inset-bottom));width:clamp(140px,34vw,210px)}
+#radar{position:relative;width:100%;aspect-ratio:1;border-radius:50%;overflow:hidden;border:3px solid #0b0f14;box-shadow:0 0 0 2px #ffffff55,0 8px 30px #000a;background:#0d141b}
+#mini{position:absolute;inset:0}
+#radar::after{content:"";position:absolute;inset:0;border-radius:50%;pointer-events:none;background:radial-gradient(circle,transparent 55%,#0b0f1499 100%)}
+#radarN{position:absolute;z-index:500;left:50%;top:4px;transform:translateX(-50%);width:22px;height:22px;border-radius:50%;background:#0b0f14;border:2px solid #fff;font:700 11px/18px Oswald,sans-serif;text-align:center}
+#radarMe{position:absolute;z-index:500;left:50%;top:50%;width:26px;height:26px;margin:-13px 0 0 -13px;pointer-events:none}
+.bars{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+.bar{height:9px;border-radius:5px;background:#0b0f14cc;border:1px solid #ffffff33;overflow:hidden}
+.bar i{display:block;height:100%;width:0;transition:width .5s}
+#spdBar i{background:var(--ok)}
+#rteBar i{background:var(--blue)}
+.barlbl{display:flex;justify-content:space-between;font:600 11px Oswald,sans-serif;color:#fff;text-shadow:0 1px 3px #000;margin-top:3px;letter-spacing:.04em}
+
+/* area name */
+#area{position:absolute;z-index:999;right:14px;bottom:calc(18px + env(safe-area-inset-bottom));text-align:right;pointer-events:none;text-shadow:0 2px 8px #000,0 0 2px #000;max-width:55vw}
+#areaName{font:700 clamp(20px,4.6vw,34px)/1 Oswald,sans-serif;text-transform:uppercase}
+#areaRoad{font:500 clamp(13px,2.6vw,17px) Oswald,sans-serif;color:#e8ecef;margin-top:4px}
+
+/* place card */
+#card{position:absolute;z-index:1001;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom));width:min(420px,calc(100% - 20px));padding:14px;display:none}
+#card.on{display:block}
+#card h3{margin:0 0 2px;font:700 22px/1.15 Oswald,sans-serif}
+#card p{margin:0 0 12px;color:var(--dim);font-size:13px}
+.row{display:flex;gap:8px;flex-wrap:wrap}
+.btn{flex:1 1 120px;min-height:44px;border-radius:10px;border:1px solid var(--line);background:#ffffff14;font-weight:600;padding:0 12px}
+.btn.pri{background:var(--route);border-color:var(--route);color:#fff}
+.btn:focus-visible{outline:2px solid #fff;outline-offset:2px}
+
+/* panels */
+.panel{position:absolute;z-index:1002;right:66px;top:calc(150px + env(safe-area-inset-top));width:min(300px,calc(100% - 86px));max-height:65vh;overflow:auto;padding:12px;display:none}
+.panel.on{display:block}
+.panel h4{margin:2px 0 10px;font:700 18px Oswald,sans-serif}
+.opt{display:flex;align-items:center;gap:10px;width:100%;padding:8px;border-radius:8px;border:0;background:none;text-align:left}
+.opt:hover,.opt:focus-visible{background:#ffffff14;outline:none}
+.opt.off{opacity:.38}
+.opt.sel{background:#ffffff1f}
+.sw{width:34px;height:34px;border-radius:8px;flex:none;border:1px solid #ffffff44}
+.small{color:var(--dim);font-size:12px;margin:8px 0 0}
+
+/* toast */
+#toast{position:absolute;z-index:1003;left:50%;top:calc(76px + env(safe-area-inset-top));transform:translateX(-50%);padding:10px 16px;display:none;font-weight:600;max-width:calc(100% - 20px);text-align:center}
+#toast.on{display:block}
+
+/* map styling */
+.leaflet-container{font:inherit;background:#0d141b}
+.tl-sat{filter:saturate(1.3) contrast(1.12) brightness(.88)}
+.tl-atlas{filter:sepia(.25) saturate(1.5) hue-rotate(-8deg) contrast(1.05)}
+.tl-night{filter:hue-rotate(170deg) saturate(2.2) brightness(1.05) contrast(1.1)}
+.tl-lbl{filter:drop-shadow(0 0 1px #000)}
+.route-glow{filter:drop-shadow(0 0 6px var(--route))}
+.leaflet-control-attribution{background:#0b0f14b3!important;color:#aab!important;font-size:10px}
+.leaflet-control-attribution a{color:#cde!important}
+.leaflet-control-zoom{display:none}
+.poi{width:30px;height:30px}
+.poi svg{width:30px;height:30px;filter:drop-shadow(0 2px 3px #000c);transition:transform .15s}
+.poi:hover svg{transform:scale(1.2)}
+.me svg{width:34px;height:34px;filter:drop-shadow(0 2px 4px #000)}
+.leaflet-tooltip.tip{background:#0b0f14ee;color:#fff;border:1px solid #ffffff33;border-radius:6px;font:600 12px Inter,sans-serif;box-shadow:none}
+.leaflet-tooltip.tip:before{display:none}
+
+body.clean #top,body.clean #side,body.clean .panel,body.clean #card{display:none!important}
+body.clean #cleanExit{display:grid}
+#cleanExit{display:none;position:absolute;z-index:1004;right:10px;top:calc(10px + env(safe-area-inset-top));opacity:.35}
+@media (prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<div id="map" aria-label="Map"></div>
+
+<div id="top">
+  <div id="sbar" class="hud">
+    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#9aa6b2" stroke-width="2.4"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
+    <input id="q" type="search" placeholder="Search places or addresses" autocomplete="off" enterkeyhint="search" aria-label="Search">
+    <button class="ib" id="clearQ" aria-label="Clear search"><svg width="18" height="18" viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+  </div>
+  <div id="results" class="hud" role="listbox"></div>
+</div>
+
+<div id="nav" class="hud" aria-live="polite">
+  <div id="navArrow"></div>
+  <div id="navTxt"><div class="title" id="navMain">Head out</div><div id="navSub"></div></div>
+  <div id="navEta"><span id="navEtaT">--</span><small id="navEtaD"></small></div>
+</div>
+
+<div id="side">
+  <button class="ib" id="bLocate" title="Find me" aria-label="Find my location"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg></button>
+  <button class="ib" id="bFollow" title="Follow me" aria-label="Follow my position"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M12 2l7 19-7-4-7 4z"/></svg></button>
+  <button class="ib" id="bStyle" title="Map style" aria-label="Map style"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M12 3l9 5-9 5-9-5z"/><path d="M3 13l9 5 9-5"/></svg></button>
+  <button class="ib" id="bLegend" title="Icons" aria-label="Map icons"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><circle cx="7" cy="7" r="3"/><circle cx="17" cy="7" r="3"/><circle cx="7" cy="17" r="3"/><circle cx="17" cy="17" r="3"/></svg></button>
+  <button class="ib" id="bScan" title="Scan this area for places" aria-label="Scan this area for places"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><path d="M4 12a8 8 0 0 1 14-5.3M20 12a8 8 0 0 1-14 5.3"/><path d="M18 3v4h-4M6 21v-4h4"/></svg></button>
+  <button class="ib" id="bDrive" title="Simulate the drive" aria-label="Simulate the drive"><svg width="22" height="22" viewBox="0 0 24 24" fill="#fff"><path d="M7 4l13 8-13 8z"/></svg></button>
+  <button class="ib" id="bClean" title="Hide buttons for recording" aria-label="Hide buttons for recording"><svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2"><rect x="3" y="6" width="13" height="12" rx="2"/><path d="M16 10l5-3v10l-5-3"/></svg></button>
+</div>
+<button class="ib hud" id="cleanExit" aria-label="Show buttons"><svg width="18" height="18" viewBox="0 0 24 24" stroke="#fff" stroke-width="2.4" fill="none"><path d="M4 12h16M12 4v16"/></svg></button>
+
+<div class="panel hud" id="pStyle"><h4>Map style</h4><div id="styleList"></div></div>
+<div class="panel hud" id="pLegend"><h4>Map icons</h4><div id="legendList"></div><p class="small">Tap an icon type to hide or show it. Icons load for the area on screen when you zoom in, or tap Scan.</p></div>
+
+<div id="radarWrap">
+  <div id="radar"><div id="mini"></div><div id="radarN">N</div><div id="radarMe"></div></div>
+  <div class="bars">
+    <div><div class="bar" id="spdBar"><i></i></div><div class="barlbl"><span>SPEED</span><span id="spdTxt">0 mph</span></div></div>
+    <div><div class="bar" id="rteBar"><i></i></div><div class="barlbl"><span>ROUTE</span><span id="rteTxt">--</span></div></div>
+  </div>
+</div>
+
+<div id="area"><div id="areaName"></div><div id="areaRoad"></div></div>
+
+<div id="card" class="hud">
+  <h3 id="cTitle"></h3><p id="cSub"></p>
+  <div class="row">
+    <button class="btn pri" id="cWay">Set waypoint</button>
+    <button class="btn" id="cSpawn">Start here</button>
+    <button class="btn" id="cClose" aria-label="Close">Close</button>
+  </div>
+</div>
+
+<div id="toast" class="hud"></div>
+
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
+<script>
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const store = {get(k,d){try{const v=localStorage.getItem('frm_'+k);return v==null?d:JSON.parse(v)}catch(e){return d}},set(k,v){try{localStorage.setItem('frm_'+k,JSON.stringify(v))}catch(e){}}};
+
+/* ---------- map styles ---------- */
+const CARTO = 'https://{s}.basemaps.cartocdn.com/';
+const ATTR_OSM = '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
+const STYLES = {
+  sat:   {name:'Coastline satellite', sw:'linear-gradient(135deg,#2f6b3a,#1d4f7a)', base:['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}','tl-sat','Imagery &copy; Esri, Maxar, Earthstar Geographics',19], lbl:[CARTO+'rastertiles/dark_only_labels/{z}/{x}/{y}{r}.png','tl-lbl']},
+  atlas: {name:'Paper atlas', sw:'linear-gradient(135deg,#e8d9b5,#9cc7a4)', base:[CARTO+'rastertiles/voyager_nolabels/{z}/{x}/{y}{r}.png','tl-atlas','&copy; CARTO',20], lbl:[CARTO+'rastertiles/voyager_only_labels/{z}/{x}/{y}{r}.png','']},
+  night: {name:'Night city', sw:'linear-gradient(135deg,#071a2b,#0b3d4a)', base:[CARTO+'rastertiles/dark_nolabels/{z}/{x}/{y}{r}.png','tl-night','&copy; CARTO',20], lbl:[CARTO+'rastertiles/dark_only_labels/{z}/{x}/{y}{r}.png','tl-lbl']}
+};
+let styleKey = store.get('style','sat'); if(!STYLES[styleKey]) styleKey='sat';
+
+/* ---------- icons (original artwork) ---------- */
+const G = { // 24x24 glyphs, white
+  gas:'<path d="M6 20V5a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v15M4 20h12M8 7h4v4H8zM14 9l3 2.5V17a1.5 1.5 0 0 0 3 0V9l-2.5-2.5" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>',
+  food:'<path d="M8 3v7a2 2 0 0 0 4 0V3M10 3v18M16 21V3c-2 1-3 4-3 7h3" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>',
+  cloth:'<path d="M9 4c.6 1.4 1.8 2 3 2s2.4-.6 3-2l5 3-2 3.5-2-1V20H8V9.5l-2 1L4 7z" fill="#fff"/>',
+  gear:'<circle cx="12" cy="12" r="7" fill="none" stroke="#fff" stroke-width="1.8"/><circle cx="12" cy="12" r="2.2" fill="#fff"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5" stroke="#fff" stroke-width="1.8"/>',
+  wash:'<path d="M12 4c3 4 5 6.5 5 9a5 5 0 0 1-10 0c0-2.5 2-5 5-9z" fill="#fff"/><circle cx="5.5" cy="6" r="1.6" fill="#fff"/><circle cx="19" cy="7.5" r="1.2" fill="#fff"/>',
+  mod:'<path d="M14.5 4a4.5 4.5 0 0 0-4.2 6.1L4 16.4 7.6 20l6.3-6.3A4.5 4.5 0 0 0 20 9.5l-2.8 2.8-3.3-.8-.8-3.3L15.9 5.4A4.6 4.6 0 0 0 14.5 4z" fill="#fff"/>',
+  cars:'<path d="M3 15v-3l2.5-4.5h9L18 11h2a1.5 1.5 0 0 1 1.5 1.5V15z" fill="#fff"/><circle cx="7.5" cy="16" r="2.2" fill="#fff" stroke="#000" stroke-width="1"/><circle cx="16.5" cy="16" r="2.2" fill="#fff" stroke="#000" stroke-width="1"/>',
+  med:'<path d="M9.5 4h5v5.5H20v5h-5.5V20h-5v-5.5H4v-5h5.5z" fill="#fff"/>',
+  cop:'<path d="M12 3l7 3v5c0 4.5-3 8-7 10-4-2-7-5.5-7-10V6z" fill="#fff"/><path d="M12 8l1.2 2.5 2.7.3-2 1.9.5 2.7L12 14.1l-2.4 1.3.5-2.7-2-1.9 2.7-.3z" fill="#000"/>',
+  cash:'<text x="12" y="17.5" text-anchor="middle" font-family="Oswald,Arial" font-weight="700" font-size="17" fill="#fff">$</text>',
+  bar:'<path d="M4 5h16l-8 8zM12 13v6M8 20h8" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/><path d="M7.5 8.5h9L12 13z" fill="#fff"/>',
+  cut:'<circle cx="7" cy="17" r="2.6" fill="none" stroke="#fff" stroke-width="1.8"/><circle cx="17" cy="17" r="2.6" fill="none" stroke="#fff" stroke-width="1.8"/><path d="M8.8 15L18 4M15.2 15L6 4" stroke="#fff" stroke-width="1.8"/>',
+  ink:'<path d="M12 3l2.6 5.6 6 .7-4.5 4.1 1.2 6L12 16.4 6.7 19.4l1.2-6L3.4 9.3l6-.7z" fill="#fff"/>',
+  gym:'<path d="M3 9v6M6 7v10M18 7v10M21 9v6M6 12h12" stroke="#fff" stroke-width="2.2" stroke-linecap="round"/>',
+  store:'<path d="M5 9h14l-1.5 11h-11zM9 9V7a3 3 0 0 1 6 0v2" fill="none" stroke="#fff" stroke-width="1.8" stroke-linejoin="round"/>',
+  tech:'<rect x="7" y="3" width="10" height="18" rx="2" fill="none" stroke="#fff" stroke-width="1.8"/><circle cx="12" cy="17.5" r="1" fill="#fff"/>',
+  air:'<path d="M21 14.5v-2l-7.5-4.5V4a1.5 1.5 0 0 0-3 0v4L3 12.5v2l7.5-2.2V17l-2 1.5V20l3.5-1 3.5 1v-1.5l-2-1.5v-4.7z" fill="#fff"/>',
+  park:'<path d="M12 3l5 7h-3l4 6h-5v5h-2v-5H6l4-6H7z" fill="#fff"/>'
+};
+const CATS = [
+  {id:'gas',  name:'Gas station',     col:'#ffb020', m:t=>t.amenity==='fuel'},
+  {id:'food', name:'Food',            col:'#ff5a3c', m:t=>/^(fast_food|restaurant|cafe|food_court)$/.test(t.amenity)},
+  {id:'cloth',name:'Clothing',        col:'#c86bff', m:t=>/^(clothes|shoes|boutique|fashion)$/.test(t.shop)},
+  {id:'gear', name:'Sporting goods',  col:'#c9c9c9', m:t=>/^(sports|weapons|outdoor|hunting)$/.test(t.shop)},
+  {id:'wash', name:'Car wash',        col:'#3ec7ff', m:t=>t.amenity==='car_wash'},
+  {id:'mod',  name:'Auto shop',       col:'#8fd14f', m:t=>/^(car_repair|tyres|car_parts)$/.test(t.shop)},
+  {id:'cars', name:'Car dealer',      col:'#22d3a5', m:t=>t.shop==='car'},
+  {id:'med',  name:'Hospital & clinic',col:'#ff3b5c', m:t=>/^(hospital|clinic|pharmacy)$/.test(t.amenity)},
+  {id:'cop',  name:'Police',          col:'#3d7bff', m:t=>t.amenity==='police'},
+  {id:'cash', name:'ATM & bank',      col:'#4fd06a', m:t=>/^(atm|bank)$/.test(t.amenity)},
+  {id:'bar',  name:'Bar',             col:'#ffd23c', m:t=>/^(bar|pub|nightclub)$/.test(t.amenity)},
+  {id:'cut',  name:'Barber & salon',  col:'#ff8ad8', m:t=>/^(hairdresser|barber|beauty)$/.test(t.shop)},
+  {id:'ink',  name:'Tattoo',          col:'#9f8cff', m:t=>t.shop==='tattoo'},
+  {id:'gym',  name:'Gym',             col:'#ff8c2e', m:t=>t.leisure==='fitness_centre'},
+  {id:'store',name:'Store',           col:'#6fe3ff', m:t=>/^(convenience|supermarket|department_store|mall)$/.test(t.shop)},
+  {id:'tech', name:'Electronics',     col:'#e6e6ff', m:t=>/^(electronics|mobile_phone|computer|video_games)$/.test(t.shop)},
+  {id:'air',  name:'Airport',         col:'#ffffff', m:t=>t.aeroway==='aerodrome'},
+  {id:'park', name:'Park',            col:'#3fbf5a', m:t=>t.leisure==='park' && !!t.name}
+];
+const hidden = new Set(store.get('hidden',[]));
+const badge = (c,size=30) => `<svg viewBox="0 0 32 32" width="${size}" height="${size}"><circle cx="16" cy="16" r="14" fill="#0b0f14" stroke="${c.col}" stroke-width="3"/><g transform="translate(4 4)">${G[c.id]}</g></svg>`;
+const arrowSvg = (fill='#fff') => `<svg viewBox="0 0 34 34"><path d="M17 3l11 27-11-6-11 6z" fill="${fill}" stroke="#0b0f14" stroke-width="2.5" stroke-linejoin="round"/></svg>`;
+const wpSvg = `<svg viewBox="0 0 34 44" width="34" height="44"><path d="M17 42C17 42 3 25 3 15a14 14 0 0 1 28 0c0 10-14 27-14 27z" fill="#ff2bd6" stroke="#0b0f14" stroke-width="2.5"/><path d="M17 8l7 7-7 7-7-7z" fill="#fff"/></svg>`;
+
+/* ---------- maps ---------- */
+const start = store.get('view', {c:[41.2793,-73.0262], z:14}); // Orange, CT town center
+const map = L.map('map',{zoomControl:false, worldCopyJump:true, attributionControl:true}).setView(start.c, start.z);
+map.attributionControl.setPrefix(false);
+const mini = L.map('mini',{zoomControl:false, attributionControl:false, dragging:false, scrollWheelZoom:false, doubleClickZoom:false, boxZoom:false, keyboard:false, touchZoom:false, tap:false}).setView(start.c, Math.min(start.z+2,17));
+let layers = {};
+for (const m of [map,mini]) { const p=m.createPane('lbl'); p.style.zIndex=350; p.style.pointerEvents='none'; }
+function applyStyle(k){
+  styleKey=k; store.set('style',k);
+  for (const l of Object.values(layers)) for (const x of l) x.remove();
+  const s=STYLES[k];
+  const mk = (m,withAttr) => {
+    const b=L.tileLayer(s.base[0],{maxZoom:20, maxNativeZoom:s.base[3], className:s.base[1], subdomains:'abcd', attribution: withAttr? s.base[2]+' | '+ATTR_OSM : '', detectRetina:false}).addTo(m);
+    const l=L.tileLayer(s.lbl[0],{maxZoom:20, className:s.lbl[1], subdomains:'abcd', pane:'lbl'}).addTo(m);
+    return [b,l];
+  };
+  layers = {main:mk(map,true), mini:mk(mini,false)};
+  document.querySelectorAll('#styleList .opt').forEach(b=>b.classList.toggle('sel',b.dataset.k===k));
+}
+$('#styleList').innerHTML = Object.entries(STYLES).map(([k,s])=>`<button class="opt" data-k="${k}"><span class="sw" style="background:${s.sw}"></span><span>${esc(s.name)}</span></button>`).join('');
+$('#styleList').addEventListener('click',e=>{const b=e.target.closest('.opt'); if(b){applyStyle(b.dataset.k); closePanels();}});
+applyStyle(styleKey);
+
+/* ---------- ui helpers ---------- */
+let toastT;
+function toast(msg,ms=2600){const t=$('#toast'); t.textContent=msg; t.classList.add('on'); clearTimeout(toastT); toastT=setTimeout(()=>t.classList.remove('on'),ms);}
+function closePanels(){document.querySelectorAll('.panel').forEach(p=>p.classList.remove('on'));}
+function togglePanel(id){const p=$(id), on=!p.classList.contains('on'); closePanels(); p.classList.toggle('on',on);}
+$('#bStyle').onclick=()=>togglePanel('#pStyle');
+$('#bLegend').onclick=()=>togglePanel('#pLegend');
+const fmtDist = m => m<160 ? `${Math.round(m*3.281/10)*10} ft` : `${(m/1609.34).toFixed(m<16000?1:0)} mi`;
+const fmtTime = s => s<3600 ? `${Math.max(1,Math.round(s/60))} min` : `${Math.floor(s/3600)} h ${Math.round(s%3600/60)} min`;
+const R=6371000, rad=d=>d*Math.PI/180;
+function dist(a,b){const dLat=rad(b[0]-a[0]),dLon=rad(b[1]-a[1]);const h=Math.sin(dLat/2)**2+Math.cos(rad(a[0]))*Math.cos(rad(b[0]))*Math.sin(dLon/2)**2;return 2*R*Math.asin(Math.sqrt(h));}
+function bearing(a,b){const y=Math.sin(rad(b[1]-a[1]))*Math.cos(rad(b[0]));const x=Math.cos(rad(a[0]))*Math.sin(rad(b[0]))-Math.sin(rad(a[0]))*Math.cos(rad(b[0]))*Math.cos(rad(b[1]-a[1]));return (Math.atan2(y,x)*180/Math.PI+360)%360;}
+
+/* ---------- player ---------- */
+let sim=null;
+const me = {pos:null, heading:0, speed:0, live:false, follow:store.get('follow',true)};
+const meIcon = L.divIcon({className:'me', html:`<div id="meRot">${arrowSvg()}</div>`, iconSize:[34,34], iconAnchor:[17,17]});
+let meMarker=null;
+$('#radarMe').innerHTML = arrowSvg();
+function setPlayer(latlng, heading, speed, live){
+  const prev = me.pos;
+  me.pos=[latlng[0],latlng[1]];
+  if (heading!=null && !isNaN(heading)) me.heading=heading;
+  else if (prev && dist(prev,me.pos)>4) me.heading=bearing(prev,me.pos);
+  me.speed = speed ?? 0; me.live=!!live;
+  if(!meMarker) meMarker=L.marker(me.pos,{icon:meIcon, zIndexOffset:1000, keyboard:false}).addTo(map);
+  else meMarker.setLatLng(me.pos);
+  const r=$('#meRot'); if(r) r.style.transform=`rotate(${me.heading}deg)`;
+  $('#radarMe').style.transform=`rotate(${me.heading}deg)`;
+  mini.setView(me.pos, mini.getZoom(), {animate:false});
+  if (me.follow) { if(sim) map.setView(me.pos,map.getZoom(),{animate:false}); else map.panTo(me.pos,{animate:true, duration:.4}); }
+  const mph = me.speed*2.237; $('#spdTxt').textContent=`${Math.round(mph)} mph`; $('#spdBar i').style.width=Math.min(100,mph/80*100)+'%';
+  onMove();
+}
+function syncMiniZoom(){ mini.setZoom(Math.min(map.getZoom()+2,18),{animate:false}); if(!me.pos) mini.setView(map.getCenter(), mini.getZoom(), {animate:false}); }
+map.on('zoomend',syncMiniZoom);
+map.on('move',()=>{ if(!me.pos) mini.setView(map.getCenter(), mini.getZoom(), {animate:false}); });
+map.on('dragstart',()=>{ if(me.follow){me.follow=false; $('#bFollow').classList.remove('on');} });
+map.on('moveend',()=>{ const c=map.getCenter(); store.set('view',{c:[c.lat,c.lng],z:map.getZoom()}); autoScan(); });
+$('#bFollow').classList.toggle('on',me.follow);
+$('#bFollow').onclick=()=>{me.follow=!me.follow; store.set('follow',me.follow); $('#bFollow').classList.toggle('on',me.follow); if(me.follow&&me.pos) map.setView(me.pos,Math.max(map.getZoom(),16));};
+
+/* compass: points the arrow the way the phone faces when standing still (Android) */
+let compassOn=false;
+function startCompass(){
+  if(compassOn) return; compassOn=true;
+  const h=e=>{
+    if(sim || me.speed>1.5 || !me.pos) return;
+    let hd=null;
+    if(e.webkitCompassHeading!=null) hd=e.webkitCompassHeading;
+    else if(e.absolute && e.alpha!=null) hd=(360-e.alpha)%360;
+    if(hd==null) return;
+    const so=(screen.orientation&&screen.orientation.angle)||0;
+    me.heading=(hd+so)%360;
+    const r=$('#meRot'); if(r) r.style.transform=`rotate(${me.heading}deg)`;
+    $('#radarMe').style.transform=`rotate(${me.heading}deg)`;
+  };
+  if('ondeviceorientationabsolute' in window) window.addEventListener('deviceorientationabsolute',h);
+  else window.addEventListener('deviceorientation',h);
+}
+/* keep the screen on while a route is active */
+let wakeLock=null;
+async function keepAwake(on){
+  try{
+    if(on && !wakeLock && navigator.wakeLock){ wakeLock=await navigator.wakeLock.request('screen'); wakeLock.addEventListener('release',()=>{wakeLock=null;}); }
+    if(!on && wakeLock){ await wakeLock.release(); wakeLock=null; }
+  }catch(e){}
+}
+document.addEventListener('visibilitychange',()=>{ if(document.visibilityState==='visible' && route) keepAwake(true); });
+
+let watchId=null;
+function locate(){
+  startCompass();
+  if(!('geolocation' in navigator)){toast('This browser has no location. Tap the map and choose Start here.');return;}
+  toast('Finding you…');
+  if(watchId!=null) navigator.geolocation.clearWatch(watchId);
+  let first=true;
+  watchId=navigator.geolocation.watchPosition(p=>{
+    if(sim) return;
+    const c=p.coords;
+    setPlayer([c.latitude,c.longitude], c.heading, c.speed, true);
+    if(first){first=false; me.follow=true; $('#bFollow').classList.add('on'); map.setView(me.pos,17); $('#toast').classList.remove('on');}
+  },err=>{
+    toast(err.code===1?'Location is blocked. Tap the map and choose Start here.':'Could not get your location. Tap the map and choose Start here.',4200);
+  },{enableHighAccuracy:true, maximumAge:2000, timeout:15000});
+}
+$('#bLocate').onclick=locate;
+
+/* ---------- area & road name (reverse lookup, throttled) ---------- */
+let lastRev=null, lastRevT=0;
+async function reverse(pos){
+  const now=Date.now();
+  if(lastRev && dist(lastRev,pos)<250 && now-lastRevT<60000) return;
+  if(now-lastRevT<8000) return;
+  lastRev=pos; lastRevT=now;
+  try{
+    const r=await fetch(`https://photon.komoot.io/reverse?lat=${pos[0]}&lon=${pos[1]}&limit=1&lang=en`);
+    const j=await r.json(); const p=j.features?.[0]?.properties; if(!p) return;
+    $('#areaName').textContent = p.district || p.locality || p.city || p.county || '';
+    if(!route) $('#areaRoad').textContent = p.street || p.name || '';
+  }catch(e){}
+}
+
+/* ---------- places (Overpass) ---------- */
+const poiLayer = L.layerGroup().addTo(map);
+const miniPoi = L.layerGroup().addTo(mini);
+const seen = new Map(); // id -> {cat, marker, mini}
+const iconCache = {};
+const iconFor = c => iconCache[c.id] ||= L.divIcon({className:'poi', html:badge(c), iconSize:[30,30], iconAnchor:[15,15]});
+const miniIcon = c => iconCache['m'+c.id] ||= L.divIcon({className:'poi', html:badge(c,20), iconSize:[20,20], iconAnchor:[10,10]});
+const OVERPASS = ['https://overpass-api.de/api/interpreter','https://overpass.kumi.systems/api/interpreter'];
+let scanning=false, scannedBoxes=[];
+function catOf(t){ for(const c of CATS) if(c.m(t)) return c; return null; }
+function boxCovered(b){ return scannedBoxes.some(s=>s.contains(b)); }
+function autoScan(){ if(map.getZoom()>=15 && !boxCovered(map.getBounds())) scan(false); }
+async function scan(manual){
+  if(scanning) return;
+  if(map.getZoom()<13){ if(manual) toast('Zoom in a little to scan for places.'); return; }
+  const b=map.getBounds().pad(0.25);
+  const bb=[b.getSouth(),b.getWest(),b.getNorth(),b.getEast()].map(v=>v.toFixed(5)).join(',');
+  const q=`[out:json][timeout:25];(
+nwr["amenity"~"^(fuel|fast_food|restaurant|cafe|food_court|car_wash|hospital|clinic|pharmacy|police|atm|bank|bar|pub|nightclub)$"](${bb});
+nwr["shop"~"^(clothes|shoes|boutique|fashion|sports|weapons|outdoor|hunting|car_repair|tyres|car_parts|car|hairdresser|barber|beauty|tattoo|convenience|supermarket|department_store|mall|electronics|mobile_phone|computer|video_games)$"](${bb});
+nwr["leisure"~"^(fitness_centre|park)$"](${bb});
+nwr["aeroway"="aerodrome"](${bb});
+);out center tags 1500;`;
+  scanning=true; $('#bScan').classList.add('on'); if(manual) toast('Scanning the area…');
+  let data=null;
+  for(const url of OVERPASS){
+    try{ const r=await fetch(url,{method:'POST',body:'data='+encodeURIComponent(q),headers:{'Content-Type':'application/x-www-form-urlencoded'}}); if(r.ok){data=await r.json(); break;} }catch(e){}
+  }
+  scanning=false; $('#bScan').classList.remove('on');
+  if(!data){ toast('The places service is busy. Try Scan again in a minute.'); return; }
+  scannedBoxes.push(b); if(scannedBoxes.length>40) scannedBoxes.shift();
+  let n=0;
+  for(const el of data.elements||[]){
+    const key=el.type+el.id; if(seen.has(key)) continue;
+    const t=el.tags||{}; const c=catOf(t); if(!c) continue;
+    const lat=el.lat??el.center?.lat, lon=el.lon??el.center?.lon; if(lat==null) continue;
+    const name=t.name||t.brand||c.name;
+    const mk=L.marker([lat,lon],{icon:iconFor(c), title:name, riseOnHover:true}).bindTooltip(name,{className:'tip',direction:'top',offset:[0,-14]});
+    mk.on('click',ev=>{L.DomEvent.stopPropagation(ev); openCard({name, sub:[c.name, addr(t)].filter(Boolean).join(' · '), ll:[lat,lon]});});
+    const mm=L.marker([lat,lon],{icon:miniIcon(c), interactive:false, keyboard:false});
+    seen.set(key,{cat:c.id, mk, mm}); n++;
+    if(!hidden.has(c.id)){ mk.addTo(poiLayer); mm.addTo(miniPoi); }
+  }
+  if(manual) toast(n?`Found ${n} new places.`:'No new places here.');
+}
+const addr = t => [t['addr:housenumber'], t['addr:street']].filter(Boolean).join(' ') || t['addr:city'] || '';
+$('#bScan').onclick=()=>scan(true);
+function renderLegend(){
+  $('#legendList').innerHTML=CATS.map(c=>`<button class="opt${hidden.has(c.id)?' off':''}" data-id="${c.id}">${badge(c,30)}<span>${esc(c.name)}</span></button>`).join('');
+}
+$('#legendList').addEventListener('click',e=>{
+  const b=e.target.closest('.opt'); if(!b) return; const id=b.dataset.id;
+  if(hidden.has(id)) hidden.delete(id); else hidden.add(id);
+  store.set('hidden',[...hidden]);
+  for(const v of seen.values()) if(v.cat===id){ if(hidden.has(id)){poiLayer.removeLayer(v.mk); miniPoi.removeLayer(v.mm);} else {v.mk.addTo(poiLayer); v.mm.addTo(miniPoi);} }
+  renderLegend();
+});
+renderLegend();
+
+/* ---------- search (Photon) ---------- */
+let sT, sCtl;
+$('#q').addEventListener('input',()=>{clearTimeout(sT); sT=setTimeout(search,350);});
+$('#q').addEventListener('keydown',e=>{ if(e.key==='Enter'){clearTimeout(sT); search(true);} if(e.key==='Escape') $('#results').classList.remove('on'); });
+$('#clearQ').onclick=()=>{$('#q').value=''; $('#results').classList.remove('on'); $('#q').focus();};
+async function search(enter){
+  const q=$('#q').value.trim(); const box=$('#results');
+  if(q.length<2){box.classList.remove('on');return;}
+  const c=me.pos||[map.getCenter().lat,map.getCenter().lng];
+  sCtl?.abort(); sCtl=new AbortController();
+  let feats=[];
+  try{
+    const r=await fetch(`https://photon.komoot.io/api/?q=${encodeURIComponent(q)}&lat=${c[0]}&lon=${c[1]}&limit=8&lang=en`,{signal:sCtl.signal});
+    feats=(await r.json()).features||[];
+  }catch(e){ if(e.name==='AbortError') return; }
+  const items=feats.map(f=>{const p=f.properties; const [lon,lat]=f.geometry.coordinates;
+    const name=p.name||[p.housenumber,p.street].filter(Boolean).join(' ')||p.city||'Place';
+    const sub=[p.name?[p.housenumber,p.street].filter(Boolean).join(' '):'', p.city||p.district, p.state].filter(Boolean).join(', ');
+    return {name, sub, ll:[lat,lon], d:dist(c,[lat,lon])};});
+  if(!items.length){ box.innerHTML=`<div class="res"><span>No matches. Try a fuller address.</span></div>`; box.classList.add('on'); return; }
+  box.innerHTML=items.map((it,i)=>`<button class="res" data-i="${i}"><b>${esc(it.name)}</b><span>${esc(it.sub)}${it.sub?' · ':''}${fmtDist(it.d)}</span></button>`).join('');
+  box.classList.add('on');
+  box.onclick=e=>{const b=e.target.closest('.res[data-i]'); if(!b) return; pick(items[+b.dataset.i]);};
+  if(enter) pick(items[0]);
+}
+function pick(it){ $('#results').classList.remove('on'); $('#q').blur(); me.follow=false; $('#bFollow').classList.remove('on'); map.setView(it.ll,16); openCard(it); }
+
+/* ---------- place card ---------- */
+let cardPlace=null, tempMk=null;
+function openCard(p){
+  cardPlace=p; $('#cTitle').textContent=p.name; $('#cSub').textContent=p.sub||`${p.ll[0].toFixed(5)}, ${p.ll[1].toFixed(5)}`;
+  $('#card').classList.add('on'); closePanels();
+}
+function closeCard(){ $('#card').classList.remove('on'); cardPlace=null; if(tempMk){tempMk.remove(); tempMk=null;} }
+$('#cClose').onclick=closeCard;
+$('#cWay').onclick=()=>{ const p=cardPlace; closeCard(); setWaypoint(p.ll,p.name); };
+$('#cSpawn').onclick=()=>{ const p=cardPlace; closeCard(); stopSim(); if(watchId!=null){navigator.geolocation.clearWatch(watchId); watchId=null;} me.follow=true; $('#bFollow').classList.add('on'); setPlayer(p.ll,null,0,false); toast('You start here now.'); if(wp) getRoute(); };
+// tap, long-press or right-click anywhere to drop a pin
+map.on('contextmenu',e=>dropPin(e.latlng));
+map.on('click',e=>{
+  const busy=$('#card').classList.contains('on')||$('#results').classList.contains('on')||document.querySelector('.panel.on');
+  closePanels(); $('#results').classList.remove('on');
+  if($('#card').classList.contains('on')) { closeCard(); return; }
+  if(!busy) dropPin(e.latlng);
+});
+function dropPin(ll){
+  if(tempMk) tempMk.remove();
+  tempMk=L.circleMarker(ll,{radius:7,color:'#fff',weight:2,fillColor:'#ff2bd6',fillOpacity:1}).addTo(map);
+  openCard({name:'Dropped pin', sub:'Looking up this spot…', ll:[ll.lat,ll.lng]});
+  fetch(`https://photon.komoot.io/reverse?lat=${ll.lat}&lon=${ll.lng}&limit=1&lang=en`).then(r=>r.json()).then(j=>{
+    const p=j.features?.[0]?.properties; if(!p||!cardPlace||cardPlace.name!=='Dropped pin') return;
+    $('#cSub').textContent=[[p.housenumber,p.street].filter(Boolean).join(' ')||p.name, p.city||p.district].filter(Boolean).join(', ');
+  }).catch(()=>{});
+}
+
+/* ---------- waypoint & routing (OSRM) ---------- */
+let wp=null, wpMk=null, route=null, routeLines=[], stepIdx=1, lastReroute=0;
+const wpIcon=L.divIcon({className:'',html:wpSvg,iconSize:[34,44],iconAnchor:[17,42]});
+function setWaypoint(ll,name){
+  wp={ll,name};
+  if(wpMk) wpMk.remove();
+  wpMk=L.marker(ll,{icon:wpIcon,zIndexOffset:900}).addTo(map).bindTooltip(name||'Waypoint',{className:'tip',direction:'top',offset:[0,-40]});
+  wpMk.on('click',ev=>{L.DomEvent.stopPropagation(ev); clearRoute(); toast('Waypoint cleared.');});
+  if(!me.pos){ toast('Waypoint set. Tap Find me, or tap a spot and choose Start here, to get a route.',4200); return; }
+  getRoute(true);
+}
+function clearRoute(){
+  wp=null; route=null; if(wpMk){wpMk.remove(); wpMk=null;}
+  routeLines.forEach(l=>l.remove()); routeLines=[];
+  $('#nav').classList.remove('on'); keepAwake(false); $('#rteBar i').style.width='0'; $('#rteTxt').textContent='--'; stopSim();
+}
+let routing=false;
+async function getRoute(fit){
+  if(!wp||!me.pos||routing) return;
+  lastReroute=Date.now(); routing=true;
+  let j=null;
+  try{
+    const r=await fetch(`https://router.project-osrm.org/route/v1/driving/${me.pos[1]},${me.pos[0]};${wp.ll[1]},${wp.ll[0]}?overview=full&geometries=geojson&steps=true`);
+    j=await r.json();
+  }catch(e){}
+  routing=false;
+  if(!wp) return;
+  if(!j||j.code!=='Ok'||!j.routes?.length){ toast('Could not find a driving route there.'); return; }
+  const rt=j.routes[0];
+  const pts=rt.geometry.coordinates.map(([x,y])=>[y,x]);
+  const steps=rt.legs[0].steps;
+  // cumulative distance for progress
+  const cum=[0]; for(let i=1;i<pts.length;i++) cum.push(cum[i-1]+dist(pts[i-1],pts[i]));
+  route={pts,cum,steps,total:cum[cum.length-1]||rt.distance,duration:rt.duration};
+  stepIdx=1;
+  routeLines.forEach(l=>l.remove());
+  routeLines=[
+    L.polyline(pts,{color:'#0b0f14',weight:11,opacity:.85,lineCap:'round',lineJoin:'round',interactive:false}).addTo(map),
+    L.polyline(pts,{color:'#ff2bd6',weight:6,opacity:1,className:'route-glow',lineCap:'round',lineJoin:'round',interactive:false}).addTo(map),
+    L.polyline(pts,{color:'#0b0f14',weight:9,opacity:.85,interactive:false}).addTo(mini),
+    L.polyline(pts,{color:'#ff2bd6',weight:5,opacity:1,interactive:false}).addTo(mini)
+  ];
+  $('#nav').classList.add('on'); keepAwake(true);
+  if(fit){ me.follow=false; $('#bFollow').classList.remove('on'); map.fitBounds(L.latLngBounds(pts),{padding:[90,90]}); }
+  updateNav();
+}
+function nearestIdx(pos){
+  let best=0,bd=Infinity;
+  for(let i=0;i<route.pts.length;i++){const d=dist(pos,route.pts[i]); if(d<bd){bd=d;best=i;}}
+  return [best,bd];
+}
+const TURN={left:-90,'slight left':-45,'sharp left':-135,right:90,'slight right':45,'sharp right':135,straight:0,uturn:180};
+function stepText(s){
+  const m=s.maneuver, mod=m.modifier||'', road=s.name||s.ref||'';
+  const onto = road ? ` onto ${road}` : '';
+  switch(m.type){
+    case 'arrive': return ['Arrive', wp?.name||'Destination'];
+    case 'depart': return ['Head out', road];
+    case 'roundabout': case 'rotary': return [`Roundabout, exit ${m.exit||1}`, road];
+    case 'merge': return ['Merge'+(mod?` ${mod}`:''), road];
+    case 'on ramp': return ['Take the ramp', road||s.destinations||''];
+    case 'off ramp': return ['Take the exit', s.destinations||road];
+    case 'fork': return [`Keep ${mod.includes('left')?'left':'right'}`, road];
+    case 'end of road': return [`Turn ${mod.includes('left')?'left':'right'}`, road];
+    case 'continue': case 'new name': return ['Continue'+(mod&&mod!=='straight'?` ${mod}`:''), road];
+    default: return [mod==='straight'?'Go straight':(mod?`Turn ${mod}`:'Continue'), road];
+  }
+}
+function updateNav(){
+  if(!route||!me.pos) return;
+  const [ni,off]=nearestIdx(me.pos);
+  // advance step when passing its maneuver point
+  while(stepIdx<route.steps.length-1){
+    const loc=route.steps[stepIdx].maneuver.location, sp=[loc[1],loc[0]];
+    if(dist(me.pos,sp)<25) {stepIdx++; continue;}
+    // already beyond this maneuver along the line?
+    const [si]=nearestIdx(sp); if(si<ni-2) {stepIdx++; continue;}
+    break;
+  }
+  const s=route.steps[stepIdx]; const loc=s.maneuver.location;
+  const dTo=dist(me.pos,[loc[1],loc[0]]);
+  const [main,sub]=stepText(s);
+  $('#navMain').textContent=main; $('#navSub').textContent=[fmtDist(dTo), sub].filter(Boolean).join(' · ');
+  const ang = s.maneuver.type==='arrive' ? null : (TURN[s.maneuver.modifier]??0);
+  $('#navArrow').innerHTML = ang==null ? wpSvg.replace('width="34" height="44"','width="30" height="40"') : `<svg viewBox="0 0 34 34" width="40" height="40" style="transform:rotate(${ang}deg)"><path d="M17 3l11 15h-6v13h-10V18H6z" fill="#fff"/></svg>`;
+  const left=Math.max(0,route.total-route.cum[ni]);
+  const frac=route.total?1-left/route.total:0;
+  const eta=route.duration*(left/Math.max(1,route.total));
+  $('#navEtaT').textContent=fmtTime(eta); $('#navEtaD').textContent=fmtDist(left);
+  $('#rteBar i').style.width=(frac*100).toFixed(1)+'%'; $('#rteTxt').textContent=fmtDist(left);
+  $('#areaRoad').textContent = route.steps[Math.max(0,stepIdx-1)].name || '';
+  if(dist(me.pos,wp.ll)<35){ toast('You reached the waypoint.',3500); const keep=sim; clearRoute(); if(keep) stopSim(); return; }
+  if(off>80 && Date.now()-lastReroute>12000 && me.live) { toast('Recalculating…'); getRoute(false); }
+}
+function onMove(){ if(route) updateNav(); else if(wp && !routing && Date.now()-lastReroute>10000) getRoute(true); reverse(me.pos); }
+
+/* ---------- simulated drive (for previews and recording) ---------- */
+function stopSim(){ if(sim){cancelAnimationFrame(sim.raf); sim=null;} $('#bDrive').classList.remove('on'); }
+$('#bDrive').onclick=()=>{
+  if(sim){stopSim(); toast('Drive stopped.'); return;}
+  if(!route){ toast('Set a start point and a waypoint first, then tap play.'); return; }
+  const pts=route.pts, cum=route.cum, total=route.total;
+  const avg = total/Math.max(1,route.duration); // m/s from the router
+  const speedUp = 8; // plays 8x real time
+  me.follow=true; $('#bFollow').classList.add('on'); map.setZoom(Math.max(map.getZoom(),16));
+  sim={d:0,last:performance.now(),raf:0}; $('#bDrive').classList.add('on');
+  const tick=now=>{
+    if(!sim) return;
+    const dt=Math.min(.1,(now-sim.last)/1000); sim.last=now;
+    sim.d+=avg*speedUp*dt;
+    if(sim.d>=total){ setPlayer(pts[pts.length-1],null,0,false); stopSim(); return; }
+    let i=1; while(i<cum.length && cum[i]<sim.d) i++;
+    const a=pts[i-1], b=pts[i], seg=cum[i]-cum[i-1]||1, f=(sim.d-cum[i-1])/seg;
+    const p=[a[0]+(b[0]-a[0])*f, a[1]+(b[1]-a[1])*f];
+    setPlayer(p, bearing(a,b), avg, false);
+    if(sim) sim.raf=requestAnimationFrame(tick);
+  };
+  sim.raf=requestAnimationFrame(tick);
+};
+
+/* ---------- recording mode ---------- */
+$('#bClean').onclick=()=>{document.body.classList.add('clean'); toast('Buttons hidden. Tap the faint + at top right to bring them back.',3200);};
+$('#cleanExit').onclick=()=>document.body.classList.remove('clean');
+document.addEventListener('keydown',e=>{ if(e.key==='Escape'){closePanels(); closeCard();} });
+
+/* ---------- start ---------- */
+if('serviceWorker' in navigator && location.protocol==='https:') navigator.serviceWorker.register('sw.js').catch(()=>{});
+setTimeout(()=>{mini.invalidateSize(); syncMiniZoom(); autoScan();},300);
+$('#areaName').textContent='';
+if (navigator.permissions?.query) navigator.permissions.query({name:'geolocation'}).then(s=>{ if(s.state==='granted') locate(); }).catch(()=>{});
+}
+</script>
+</body>
+</html>
